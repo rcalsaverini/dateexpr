@@ -1,0 +1,18 @@
+[project]
+name = "dateexpr"
+version = "0.1.0"
+description = "Flexible ISO-8601/RFC-3339 date expression type for Pydantic models"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.4.0",
+    "python-dateutil>=2.8.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=7.0",
+]
+
+[build-system]
+requires = ["pdm-backend"]
+build-backend = "pdm.backend"
