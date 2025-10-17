@@ -1,7 +1,7 @@
 import datetime
 import pytest
 
-from dateexpr.dateexpr import DateParam, QueryWindow, RelativeDuration
+from dateexpr import DateParam, QueryWindow, RelativeDuration
 from dateutil.relativedelta import relativedelta
 
 

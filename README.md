@@ -37,11 +37,34 @@ start_val, end_val = window.resolved_interval(tz="UTC")
 The `DateParam.to_api()` method returns a string suitable for API
 payloads, preserving relative durations and keywords where appropriate.
 
-## Testing
+## Development
 
-Install optional test dependencies and run the test suite using pytest:
+This project is configured as a `src/`-layout package. We recommend using
+[`uv`](https://github.com/astral-sh/uv) to manage the development workflow:
 
 ```sh
-pip install -e .[test]
-pytest -q
+uv pip install -e .[test]
+uv run pytest
+```
+
+If you do not have `uv` available you can still use `pip` and `pytest`
+directly; the configuration remains standards-compliant.
+
+To verify that the package can be published to and installed from PyPI, use
+the included helper script. It builds the distribution, installs the freshly
+created wheel into an isolated virtual environment (including the optional
+test dependencies), and executes the test suite against that installation:
+
+```sh
+scripts/verify-package.sh
+```
+
+If you prefer to run the steps manually, the sequence is:
+
+```sh
+python -m build
+python -m venv /tmp/dateexpr-wheel-test
+/tmp/dateexpr-wheel-test/bin/pip install dist/dateexpr-*.whl
+/tmp/dateexpr-wheel-test/bin/pip install dist/dateexpr-*.whl[test]
+PYTHONPATH='' /tmp/dateexpr-wheel-test/bin/python -m pytest -q
 ```
