@@ -17,6 +17,7 @@ from .dateexpr import (
     DateExprAdapter,
     DateParam,
     QueryWindow,
+    RelativeDuration,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "DateExprAdapter",
     "DateParam",
     "QueryWindow",
+    "RelativeDuration",
 ]
