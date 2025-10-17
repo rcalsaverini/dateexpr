@@ -253,14 +253,10 @@ class DateParam(BaseModel):
 
     expr: DateExpr
 
+    @field_validator('expr', mode='before')
     @classmethod
-    def __get_pydantic_core_schema__(cls, *args, **kwargs):
-        from pydantic_core import core_schema
-
-        def validate(v, _info):
-            return cls(expr=DateExprAdapter.coerce(v))
-
-        return core_schema.no_info_plain_validator_function(validate)
+    def _coerce_expr(cls, v):
+        return DateExprAdapter.coerce(v)
 
     def resolve(
         self,
@@ -293,7 +289,10 @@ class DateParam(BaseModel):
         zone = ZoneInfo(tz) if isinstance(tz, str) else tz
         expr = self.expr
         if isinstance(expr, AbsoluteDateTime):
-            return expr.dt.astimezone(zone).isoformat(timespec='seconds')
+            iso = expr.dt.astimezone(zone).isoformat(timespec='seconds')
+            if iso.endswith('+00:00'):
+                iso = iso[:-6] + 'Z'
+            return iso
         if isinstance(expr, AbsoluteDate):
             return expr.d.isoformat()
         if isinstance(expr, RelativeDuration):
@@ -313,6 +312,13 @@ class QueryWindow(BaseModel):
 
     start: DateParam
     end: DateParam
+
+    @field_validator('start', 'end', mode='before')
+    @classmethod
+    def _coerce_params(cls, v):
+        if isinstance(v, DateParam):
+            return v
+        return DateParam(expr=v)
 
     def resolved_interval(
         self, *, tz: str | timezone = 'UTC'
