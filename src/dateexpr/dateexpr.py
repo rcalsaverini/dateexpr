@@ -15,7 +15,7 @@ and to serialise values for API payloads.
 """
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Annotated, Literal, Optional, Union
 
 from dateutil.relativedelta import relativedelta
@@ -44,6 +44,23 @@ _ISO_DURATION_RE = re.compile(
     r"(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$"
 )
 _SIMPLE_REL_RE = re.compile(r"^[+\-]?\d+\s*[smhdwMy]$", re.IGNORECASE)
+
+_SIMPLE_REL_UNIT_MAP = {
+    's': 'seconds',
+    'm': 'minutes',
+    'h': 'hours',
+    'd': 'days',
+    'w': 'weeks',
+    'y': 'years',
+}
+
+_RELAXED_SIMPLE_SUFFIXES = (
+    ('days', 'd'),
+    ('day', 'd'),
+)
+
+_ZONEINFO_CACHE: dict[str, tzinfo] = {}
+_COERCE_CACHE: dict[str, DateExpr] = {}
 
 # Keyword expressions
 KEYWORDS = {
@@ -91,27 +108,66 @@ def _parse_iso_duration(value: str) -> relativedelta:
 
 def _parse_simple_rel(value: str) -> relativedelta:
     """Parse a shorthand relative duration like "+2d" or "-3h"."""
-    s = value.strip()
-    sign = -1 if s.startswith("-") else 1
-    if s[0] in '+-':
-        s = s[1:]
-    import re as _re
-    num = int(_re.findall(r"\d+", s)[0])
-    unit = _re.findall(r"[a-zA-Z]+", s)[0]
-    mapping = {
-        's': 'seconds',
-        'm': 'minutes',
-        'h': 'hours',
-        'd': 'days',
-        'w': 'weeks',
-        'M': 'months',
-        'y': 'years',
-    }
-    key = mapping.get(unit)
+    length = len(value)
+    start = 0
+    end = length
+    while start < end and value[start].isspace():
+        start += 1
+    while end > start and value[end - 1].isspace():
+        end -= 1
+    if start == end:
+        raise ValueError("Empty relative duration")
+    first = value[start]
+    sign = -1 if first == '-' else 1
+    if first in '+-':
+        start += 1
+    if start >= end:
+        raise ValueError(f"Missing quantity in relative spec: {value}")
+    num = 0
+    idx = start
+    while idx < end and value[idx].isdigit():
+        num = num * 10 + (ord(value[idx]) - 48)
+        idx += 1
+    if idx == start:
+        raise ValueError(f"Missing quantity in relative spec: {value}")
+    if idx >= end:
+        raise ValueError(f"Missing unit in relative spec: {value}")
+    if idx != end - 1:
+        raise ValueError(f"Unknown unit in relative spec: {value[idx:end]}")
+    unit_char = value[idx]
+    if unit_char == 'M':
+        key = 'months'
+    else:
+        key = _SIMPLE_REL_UNIT_MAP.get(unit_char.lower())
     if not key:
         raise ValueError(f"Unknown unit in relative spec: {unit}")
     kwargs = {key: num * sign}
     return relativedelta(**kwargs)
+
+
+def _normalize_relaxed_simple(value: str, *, lowered: str | None = None) -> str | None:
+    """Normalise relaxed relative expressions to shorthand form."""
+    lowered = value.lower() if lowered is None else lowered
+    if lowered.startswith('in '):
+        lowered = '+' + lowered[3:]
+    lowered = lowered.replace(' ', '')
+    for suffix, replacement in _RELAXED_SIMPLE_SUFFIXES:
+        if lowered.endswith(suffix):
+            lowered = lowered[: -len(suffix)] + replacement
+            break
+    if _SIMPLE_REL_RE.fullmatch(lowered):
+        return lowered
+    return None
+
+
+def _get_zone(tz: str | tzinfo) -> tzinfo:
+    if isinstance(tz, tzinfo):
+        return tz
+    zone = _ZONEINFO_CACHE.get(tz)
+    if zone is None:
+        zone = ZoneInfo(tz)
+        _ZONEINFO_CACHE[tz] = zone
+    return zone
 
 
 def _normalize_keyword(keyword: str, now: datetime) -> datetime | date:
@@ -229,21 +285,39 @@ class DateExprAdapter(BaseModel):
             return AbsoluteDate(d=x)
         if isinstance(x, str):
             xs = x.strip()
-            if xs in KEYWORDS:
-                return KeywordDate(keyword=xs)  # type: ignore[arg-type]
+            cached = _COERCE_CACHE.get(xs)
+            if cached is not None:
+                return cached.model_copy()
             if _RFC3339_RE.match(xs):
-                return AbsoluteDateTime(dt=_parse_rfc3339_dt(xs))
+                expr = AbsoluteDateTime(dt=_parse_rfc3339_dt(xs))
+                _COERCE_CACHE[xs] = expr
+                return expr.model_copy()
             if _ISO_DATE_RE.match(xs):
-                return AbsoluteDate(d=date.fromisoformat(xs))
+                expr = AbsoluteDate(d=date.fromisoformat(xs))
+                _COERCE_CACHE[xs] = expr
+                return expr.model_copy()
             if _ISO_DURATION_RE.match(xs) or _SIMPLE_REL_RE.match(xs):
-                return RelativeDuration(iso=xs)
-            relaxed = xs.lower().replace('in ', '+').replace(' ', '')
-            if relaxed.endswith('days'):
-                relaxed = relaxed.replace('days', 'd')
-            if relaxed.endswith('day'):
-                relaxed = relaxed.replace('day', 'd')
-            if _SIMPLE_REL_RE.match(relaxed):
-                return RelativeDuration(iso=relaxed)
+                expr = RelativeDuration(iso=xs)
+                _COERCE_CACHE[xs] = expr
+                return expr.model_copy()
+            if xs in KEYWORDS:
+                expr = KeywordDate(keyword=xs)  # type: ignore[arg-type]
+                _COERCE_CACHE[xs] = expr
+                return expr.model_copy()
+            lowered = xs.lower()
+            if lowered in KEYWORDS:
+                expr = KeywordDate(keyword=lowered)  # type: ignore[arg-type]
+                _COERCE_CACHE[xs] = expr
+                if lowered != xs:
+                    _COERCE_CACHE[lowered] = expr
+                return expr.model_copy()
+            relaxed = _normalize_relaxed_simple(xs, lowered=lowered)
+            if relaxed:
+                expr = RelativeDuration(iso=relaxed)
+                _COERCE_CACHE[xs] = expr
+                if relaxed != xs:
+                    _COERCE_CACHE[relaxed] = expr
+                return expr.model_copy()
             raise ValueError(f'Unrecognised date expression: {x}')
         raise TypeError(f'Unsupported type for DateExpr: {type(x)}')
 
@@ -262,9 +336,9 @@ class DateParam(BaseModel):
         self,
         *,
         ref: Optional[datetime] = None,
-        tz: str | timezone = 'UTC',
+        tz: str | tzinfo = 'UTC',
     ) -> datetime | date:
-        zone = ZoneInfo(tz) if isinstance(tz, str) else tz
+        zone = _get_zone(tz)
         now = (ref or datetime.now(tz=zone)).astimezone(zone)
         expr = self.expr
         if isinstance(expr, AbsoluteDateTime):
@@ -284,9 +358,9 @@ class DateParam(BaseModel):
         self,
         *,
         prefer_absolute: bool = True,
-        tz: str | timezone = 'UTC',
+        tz: str | tzinfo = 'UTC',
     ) -> str:
-        zone = ZoneInfo(tz) if isinstance(tz, str) else tz
+        zone = _get_zone(tz)
         expr = self.expr
         if isinstance(expr, AbsoluteDateTime):
             iso = expr.dt.astimezone(zone).isoformat(timespec='seconds')
@@ -321,7 +395,7 @@ class QueryWindow(BaseModel):
         return DateParam(expr=v)
 
     def resolved_interval(
-        self, *, tz: str | timezone = 'UTC'
+        self, *, tz: str | tzinfo = 'UTC'
     ) -> tuple[datetime | date, datetime | date]:
         return (self.start.resolve(tz=tz), self.end.resolve(tz=tz))
 
