@@ -14,9 +14,18 @@ field in Pydantic models. It handles validation and coercion of input
 values and exposes methods to resolve expressions into concrete
 datetimes or dates and to serialise expressions back into strings.
 
+## Status
+
+**Maturity: Experimental.** A small implemented library; no stable API or production-support commitment is implied.
+
+## Why use it?
+
+API clients often need to express a date relative to a reference time without resolving it prematurely. DateParam preserves the expression for transport and resolves it when a caller supplies the relevant time context. Calendar dates remain distinct from timestamps; month and year durations use calendar arithmetic rather than a fixed number of seconds. Pass an explicit reference time and time zone for reproducible results.
+
 ## Quickstart
 
 ```python
+from datetime import timedelta
 from dateexpr import DateParam, QueryWindow
 
 # Parse an absolute datetime
