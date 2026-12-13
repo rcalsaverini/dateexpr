@@ -77,3 +77,7 @@ python -m venv /tmp/dateexpr-wheel-test
 /tmp/dateexpr-wheel-test/bin/pip install dist/dateexpr-*.whl[test]
 PYTHONPATH='' /tmp/dateexpr-wheel-test/bin/python -m pytest -q
 ```
+
+## License
+
+The original source code and project documentation are licensed under the [Apache License 2.0](LICENSE). Third-party dependencies retain their own licenses.
